@@ -55,7 +55,12 @@ update-ca-trust extract
 # pulls it in via %include. --escrowcert handles asymmetrically encrypting
 # the real LUKS volume key with lars.crt and stashing it in /root on its
 # own; we don't need to touch that ourselves.
-openssl rand -base64 32 > /tmp/luks-passphrase.txt
+# No trailing newline on the file: autopart gets the passphrase via
+# $(cat ...), which would strip one anyway, but clevis later reads this
+# same file as a raw keyfile (no stripping), so without -n here the two
+# consumers would see different bytes and clevis's bind would never match
+# the passphrase actually set on the LUKS header.
+openssl rand -base64 32 | tr -d '\n' > /tmp/luks-passphrase.txt
 chmod 600 /tmp/luks-passphrase.txt
 
 cat > /tmp/part-include.cfg <<CFGEOF
@@ -90,6 +95,17 @@ cat >> /etc/issue <<END_BANNER
 IP address: \4
 
 END_BANNER
+%end
+
+# clevis-luks and clevis-dracut aren't in the install source Anaconda uses
+# for %packages (its internal payload resolver can't find them there even
+# with an updates repo added -- likely mirror metadata lag right after a
+# release, not anything wrong with our kickstart), so install them here
+# instead with a plain dnf run against the target's own repo config, which
+# works fine. This has to run before the Tang-binding section below, which
+# needs the clevis binary to already be in place.
+%post
+dnf install -y clevis-luks clevis-dracut
 %end
 
 # --escrowcert already wrote the asymmetrically-encrypted LUKS volume key to
@@ -127,5 +143,38 @@ else
     || echo "warning: failed to upload escrow backup-passphrase blob to $ESCROW_BACKUP_URL" >&2
 fi
 
-shred -u /tmp/luks-passphrase.txt /tmp/part-include.cfg
+shred -u /tmp/part-include.cfg
+%end
+
+# Bind every LUKS volume to the Tang server so the root filesystem unlocks
+# automatically on boot whenever the Tang server is reachable, without dropping
+# the asymmetric escrow above -- that stays as the recovery path if Tang is
+# ever unavailable. This has to run before /tmp/luks-passphrase.txt gets
+# shredded below, and clevis needs to run against the target's own clevis
+# binary but operate on the raw LUKS device, which is only possible by
+# chrooting into /mnt/sysimage from the installer environment.
+%post --nochroot
+cp /tmp/luks-passphrase.txt /mnt/sysimage/tmp/luks-passphrase.txt
+
+for LUKS_DEV in $(blkid -t TYPE=crypto_LUKS -o device); do
+  chroot /mnt/sysimage clevis luks bind -f -y \
+    -k /tmp/luks-passphrase.txt -d "$LUKS_DEV" \
+    tang '{"url":"http://192.168.124.152"}' \
+    || echo "warning: clevis tang binding failed for $LUKS_DEV" >&2
+done
+
+# clevis's dracut module (50clevis/module-setup.sh) never requests network
+# itself for any pin type -- it has no way to know in advance whether a
+# given LUKS token needs it (tang does, tpm2/sss don't), so admins have to
+# ask for it explicitly. Bake rd.neednet=1/ip=dhcp into the initramfs via
+# the standard dracut.conf.d mechanism, then rebuild so it takes effect;
+# without this the initrd never brings up networking, so
+# clevis-luks-askpass just retries against Tang forever with nothing to
+# retry over.
+cat > /mnt/sysimage/etc/dracut.conf.d/clevis-net.conf <<'EOF'
+kernel_cmdline="rd.neednet=1 ip=dhcp"
+EOF
+chroot /mnt/sysimage dracut -f --regenerate-all
+
+shred -u /tmp/luks-passphrase.txt /mnt/sysimage/tmp/luks-passphrase.txt
 %end

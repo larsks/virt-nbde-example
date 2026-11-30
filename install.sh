@@ -41,6 +41,6 @@ virt-install \
   --location https://download.fedoraproject.org/pub/fedora/linux/releases/45/Server/x86_64/os/ \
   --os-variant fedora43 \
   --initrd-inject fedora45.ks \
-  --extra-args "inst.ks=file:/fedora45.ks console=ttyS0,115200 escrow.url=${ESCROW_URL} escrow.backup.url=${ESCROW_BACKUP_URL}" \
+  --extra-args "inst.ks=file:/fedora45.ks console=ttyS0,115200 escrow.url=${ESCROW_URL} escrow.backup.url=${ESCROW_BACKUP_URL} sys.hostname=$VM_NAME" \
   --graphics none \
   --network network=default

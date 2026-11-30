@@ -5,7 +5,16 @@ lang en_US.UTF-8
 keyboard us
 timezone America/New_York --utc
 
-network --bootproto=dhcp --activate
+# Pull the hostname out of the sys.hostname kernel parameter (set by
+# install.sh) so it ends up on the network command below.
+%pre
+HOSTNAME=$(sed -n 's/.*\bsys\.hostname=\([^ ]*\).*/\1/p' /proc/cmdline)
+cat > /tmp/network-include.cfg <<CFGEOF
+network --bootproto=dhcp --activate --hostname=${HOSTNAME}
+CFGEOF
+%end
+
+%include /tmp/network-include.cfg
 
 # Trust the house CA so the installer can fetch the escrow cert over HTTPS
 %certificate --filename=house-ca.crt --dir=/etc/pki/ca-trust/source/anchors

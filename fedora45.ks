@@ -83,6 +83,15 @@ EOF
 systemctl enable sshd
 %end
 
+# agetty expands \4 to the host's IPv4 address at login-prompt time, so this
+# stays current across DHCP lease changes without needing a boot-time script.
+%post
+cat >> /etc/issue <<END_BANNER
+IP address: \4
+
+END_BANNER
+%end
+
 # --escrowcert already wrote the asymmetrically-encrypted LUKS volume key to
 # /root/<uuid>-escrow on the target during storage setup, and --backuppassphrase
 # made it also write the random backup passphrase, encrypted the same way, to
